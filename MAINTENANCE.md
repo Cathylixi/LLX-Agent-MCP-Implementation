@@ -20,6 +20,7 @@ over streamable HTTP. Its timeouts give Azure time to start the container from i
 ```toml
 [mcp_servers.llx-skills]
 url = "https://llx-mcp.delightfuldesert-f5bbaa56.eastus.azurecontainerapps.io/mcp"
+bearer_token_env_var = "LLX_AGENT_TOKEN"
 startup_timeout_sec = 60
 tool_timeout_sec = 120
 ```
@@ -81,10 +82,11 @@ Editing GitHub does **NOT** auto-update Azure. The full loop:
 
 ```bash
 az acr build --registry cafa6fd6c51facr --image llx-mcp:v8 https://github.com/Cathylixi/LLX-Agent-MCP-Implementation.git
-az containerapp update --name llx-mcp --resource-group LLXSolutions --image cafa6fd6c51facr.azurecr.io/llx-mcp:v8
+az containerapp update --name llx-mcp --resource-group LLXSolutions --image cafa6fd6c51facr.azurecr.io/llx-mcp:v8 --set-env-vars LLX_BEARER_TOKEN_HASHES=secretref:llx-bearer-token-hashes
 ```
 
 Replace `v8` in both commands with the next unused image tag.
+Set up the credential secret before applying the update. See [Temporary bearer tokens](#temporary-bearer-tokens).
 
 > **Why `update` (not `up`):** `update` only swaps the image and **keeps the
 > existing ingress and secrets/env vars** (like the database `MONGO_URI`). Use it
@@ -151,11 +153,13 @@ After deploying (or any time), check the live server with a quick MCP client:
 pip install -r requirements.txt
 python - <<'PY'
 import asyncio
+import os
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 URL = "https://llx-mcp.delightfuldesert-f5bbaa56.eastus.azurecontainerapps.io/mcp"
 async def main():
-    async with streamablehttp_client(URL) as (r, w, _):
+    headers = {"Authorization": "Bearer " + os.environ["LLX_AGENT_TOKEN"]}
+    async with streamablehttp_client(URL, headers=headers) as (r, w, _):
         async with ClientSession(r, w) as s:
             await s.initialize()
             print([t.name for t in (await s.list_tools()).tools])
@@ -167,17 +171,30 @@ PY
 Expect it to print the available tool names and the database collections. (Or in
 Codex with the `config.toml` above, just ask it to list the collections.)
 
-## Access controls
+## Temporary bearer tokens
 
-The MCP server in this repository has no built-in authentication. An endpoint
-reachable without authentication lets callers discover tools, retrieve results,
-and consume service capacity. Some tools also return skill instructions to callers.
-Require employee authentication before exposing confidential data, and verify
-access controls on the deployed endpoint.
+Each employee gets a separate token generated with `secrets.token_urlsafe(32)`.
+Send the token through the company-approved secret-sharing channel. Codex reads
+it from `LLX_AGENT_TOKEN` through the `bearer_token_env_var` setting. The employee
+must make the variable available to the process that launches Codex.
+
+The Azure Container App secret `llx-bearer-token-hashes` holds a JSON object
+keyed by credential ID. Each entry contains the token's lowercase SHA-256 digest
+(`hashlib.sha256(token.encode("ascii")).hexdigest()`) and an `expires_at` UTC Unix
+timestamp in seconds. The server reads this object from `LLX_BEARER_TOKEN_HASHES`
+at startup. A missing or malformed configuration prevents startup. An empty
+object denies all access.
+
+To issue a token, add its digest and expiry to the existing object. To revoke a
+token early, remove its entry. Update the Azure secret and restart all active
+revisions that use it. Verify that the revoked token returns HTTP 401 and that
+another valid token still works. During the first rollout, retire all revisions
+that serve the old unauthenticated endpoint, including revisions with a label.
 
 ## Local development (optional)
 
-To test changes on your own machine with synthetic data before deploying:
+To test changes on your own machine with synthetic data before deploying, set
+`LLX_BEARER_TOKEN_HASHES` and `LLX_AGENT_TOKEN` using a disposable test token and run:
 
 ```bash
 pip install -r requirements.txt

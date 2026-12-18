@@ -7,8 +7,8 @@
 # If they already have a config.toml, just paste the [mcp_servers.llx-skills]
 # block below into it. Save, restart Codex, done.
 #
-# This file holds ONLY the cloud URL — no skill content, no secrets. The skills
-# run in the cloud and only results come back.
+# Set LLX_AGENT_TOKEN in the environment used to launch Codex. Get your token
+# from the LLX maintainer and keep it out of this file.
 #
 # Codex connects DIRECTLY to the remote streamable-HTTP endpoint via `url` (no
 # npx / mcp-remote bridge — that bridge cold-started slowly and dropped the
@@ -16,6 +16,7 @@
 
 [mcp_servers.llx-skills]
 url = "https://llx-mcp.delightfuldesert-f5bbaa56.eastus.azurecontainerapps.io/mcp"
+bearer_token_env_var = "LLX_AGENT_TOKEN"
 startup_timeout_sec = 60
 tool_timeout_sec = 120
 
